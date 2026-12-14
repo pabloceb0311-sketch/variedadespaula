@@ -52,7 +52,9 @@
     .actions { display: flex; gap: 8px; }
     .actions button { flex: 1; }
     #message { white-space: pre-wrap; }
-  </style>
+  
+body{background:#f3f7fb;color:#193c57}main{max-width:1100px}h1,h2{color:#193c57}.card{border-color:#dce7ef;box-shadow:0 6px 24px #193c570a}button{background:#345b74}button.secondary{background:#64788b}.tools{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.tools input{grid-column:1/-1}.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(135px,1fr));gap:10px;margin-bottom:18px}.photos article{border:1px solid #dce7ef;border-radius:12px;padding:8px;background:#f7fafc}.photos img{width:100%;height:110px;object-fit:contain}.photos button{padding:7px;margin:3px 0;font-size:12px}.photos .primary{background:#ffe8a0;color:#193c57}.product{grid-template-columns:26px 90px 1fr}.product input[type=checkbox]{width:20px}.product p{font-size:14px}.actions{align-items:center}.actions span{white-space:nowrap}#message{position:sticky;top:0;background:#fff0b8;padding:10px;border-radius:8px;z-index:5}#message:empty{display:none}@media(max-width:600px){body{padding:10px}.card{padding:14px}.tools{grid-template-columns:1fr}.product{grid-template-columns:22px 64px 1fr;gap:8px}.product img{width:64px;height:64px}.actions button{font-size:12px;padding:10px 5px}input,select,textarea{font-size:16px}}
+</style>
 </head>
 <body>
 <main>
@@ -103,11 +105,11 @@
         <textarea id="description" rows="3" maxlength="3000"
           placeholder="Describe el peluche"></textarea>
 
-        <label for="photo">Foto del peluche</label>
-        <input id="photo" type="file" accept="image/*">
-        <p class="hint">Si editas un producto y no eliges otra foto, se conserva la imagen actual.</p>
+        <label for="photo">Fotografías del producto (hasta 12)</label>
+        <input id="photo" type="file" accept="image/*" multiple>
+        <p class="hint">Agrega imágenes, elige la principal o cambia su orden. Los cambios se aplican al guardar.</p>
 
-        <label for="available">Disponibilidad</label>
+        <div id="photos" class="photos"></div><label for="available">Disponibilidad</label>
         <select id="available"><option value="yes">Disponible</option><option value="no">Agotado</option></select>
         <p class="hint">Los productos agotados siguen visibles, pero no se pueden agregar al carrito.</p>
         <label>
@@ -129,7 +131,7 @@
     <div class="card">
       <h2>Mis productos</h2>
       <button id="refreshBtn" type="button">Actualizar lista</button>
-      <div id="products"></div>
+      <div class="tools"><input id="search" type="search" placeholder="Buscar nombre, medida o categoría" aria-label="Buscar productos"><select id="filterCategory" aria-label="Categoría"><option value="">Todas las categorías</option></select><select id="filterStatus" aria-label="Estado"><option value="">Todos los estados</option><option value="available">Disponibles</option><option value="sold">Agotados</option><option value="offer">En oferta</option><option value="hidden">Ocultos</option><option value="visible">Visibles</option></select><select id="sort" aria-label="Orden"><option value="recent">Más recientes</option><option value="name">Nombre A–Z</option><option value="low">Menor precio</option><option value="high">Mayor precio</option></select></div><p id="count" role="status"></p><div class="actions"><button id="selectPage" type="button">Seleccionar página</button><button id="clearSelection" type="button">Quitar selección</button></div><div class="actions"><button id="bulkShow" type="button">Mostrar seleccionados</button><button id="bulkHide" type="button">Ocultar seleccionados</button></div><div id="products"></div><div class="actions"><button id="prev" type="button">Anterior</button><span id="pageLabel"></span><button id="next" type="button">Siguiente</button></div>
     </div>
   </section>
 </main>
@@ -141,12 +143,19 @@
 
   const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
   const $ = id => document.getElementById(id);
-  let currentImageUrl = '';
+  let currentImageUrl = '', photos=[], allProducts=[], page=1, selected=new Set(), saving=false;
+  const photoMarker=/\[\[VP_FOTOS:([^\n]*?)\]\]/g;
+  function readPhotos(p){let extras=[];try{const m=String(p.description||'').match(/\[\[VP_FOTOS:([^\n]*?)\]\]/);if(m)extras=JSON.parse(decodeURIComponent(m[1]));}catch(e){}return [...new Set([p.image_url,...(Array.isArray(extras)?extras:[])].filter(x=>typeof x==='string'&&/^https?:\/\//i.test(x)))].slice(0,12).map(url=>({url}));}
+  function clearPhotos(){photos.forEach(p=>{if(p.file)URL.revokeObjectURL(p.url)});photos=[];renderPhotos();}
+  function renderPhotos(){const root=$('photos');root.replaceChildren();photos.forEach((p,i)=>{const a=document.createElement('article'),img=document.createElement('img');img.src=p.url;img.alt='Foto '+(i+1);a.append(img);for(const [label,fn] of [[i===0?'Principal':'Hacer principal',()=>{photos.unshift(photos.splice(i,1)[0]);}],['← Anterior',()=>{if(i>0)[photos[i-1],photos[i]]=[photos[i],photos[i-1]];}],['Quitar',()=>{if(p.file)URL.revokeObjectURL(p.url);photos.splice(i,1);} ]]){const b=document.createElement('button');b.type='button';b.textContent=label;b.disabled=saving;b.className=i===0&&label==='Principal'?'primary':'';b.onclick=()=>{fn();renderPhotos()};a.append(b)}root.append(a)});}
+  $('photo').onchange=()=>{for(const file of $('photo').files){if(photos.length>=12){message('Máximo 12 fotografías.');break}if(!file.type.startsWith('image/')||file.size>25*1024*1024){message('Imagen no válida o superior a 25 MB.');continue}photos.push({file,url:URL.createObjectURL(file)})}$('photo').value='';renderPhotos()};
+  async function compress(file){try{const bitmap=await createImageBitmap(file);const scale=Math.min(1,1600/Math.max(bitmap.width,bitmap.height));const c=document.createElement('canvas');c.width=Math.max(1,Math.round(bitmap.width*scale));c.height=Math.max(1,Math.round(bitmap.height*scale));c.getContext('2d').drawImage(bitmap,0,0,c.width,c.height);bitmap.close();const blob=await new Promise(r=>c.toBlob(r,'image/webp',.88));if(blob&&blob.size<file.size)return new File([blob],file.name.replace(/\.[^.]+$/,'')+'.webp',{type:blob.type});}catch(e){}return file;}
+
   const SOLD_OUT_MARKER='[[VP_AGOTADO]]';
   const SPECIAL_OFFER_MARKER='[[VP_OFERTA_ESPECIAL]]';
   const hasSpecialOffer=p=>String(p.description||'').includes(SPECIAL_OFFER_MARKER);
   const isAvailable=p=>!String(p.description||'').includes(SOLD_OUT_MARKER);
-  const cleanDescription=value=>String(value||'').replace(/\[\[VP_LICENCIA:[a-z-]+\]\]/g,'').split(SOLD_OUT_MARKER).join('').split(SPECIAL_OFFER_MARKER).join('').trim();
+  const cleanDescription=value=>String(value||'').replace(photoMarker,'').replace(/\[\[VP_LICENCIA:[a-z-]+\]\]/g,'').split(SOLD_OUT_MARKER).join('').split(SPECIAL_OFFER_MARKER).join('').trim();
 
   function syncLicenseField(){
     const category=$('category').value;
@@ -216,6 +225,11 @@
       return;
     }
 
+    allProducts=data; selected=new Set([...selected].filter(id=>data.some(p=>String(p.id)===id))); const cat=$('filterCategory'),old=cat.value;cat.replaceChildren(new Option('Todas las categorías',''));[...new Set(data.map(p=>p.category).filter(Boolean))].sort().forEach(c=>cat.add(new Option(c,c)));cat.value=old;renderList();
+  }
+  const normalize=x=>String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  function filtered(){const q=normalize($('search').value),c=$('filterCategory').value,t=$('filterStatus').value;return allProducts.filter(p=>normalize([p.name,p.size,p.category].join(' ')).includes(q)&&(!c||p.category===c)&&(!t||({available:isAvailable(p),sold:!isAvailable(p),offer:hasSpecialOffer(p),hidden:!p.active,visible:!!p.active})[t])).sort((a,b)=>({name:()=>String(a.name).localeCompare(String(b.name),'es'),low:()=>a.price-b.price,high:()=>b.price-a.price,recent:()=>String(b.created_at).localeCompare(String(a.created_at))})[$('sort').value]());}
+  function renderList(){const results=filtered(),pages=Math.max(1,Math.ceil(results.length/15));page=Math.min(page,pages);const data=results.slice((page-1)*15,page*15);$('count').textContent=`${results.length} de ${allProducts.length} productos · ${selected.size} seleccionados`;$('pageLabel').textContent=page+' / '+pages;$('prev').disabled=page<=1;$('next').disabled=page>=pages;
     $('products').textContent = '';
     if (!data.length) {
       $('products').textContent = 'Todavía no hay productos en la tabla.';
@@ -224,11 +238,11 @@
 
     for (const p of data) {
       const row = document.createElement('article');
-      row.className = 'product';
+      row.className = 'product'; const check=document.createElement('input');check.type='checkbox';check.checked=selected.has(String(p.id));check.setAttribute('aria-label','Seleccionar '+p.name);check.onchange=()=>{if(check.checked)selected.add(String(p.id));else selected.delete(String(p.id));renderList()};row.append(check);
 
       if (p.image_url) {
         const img = document.createElement('img');
-        img.src = p.image_url;
+        img.src = p.image_url; img.loading='lazy';
         img.alt = p.name || 'Foto del peluche';
         row.appendChild(img);
       } else {
@@ -264,7 +278,11 @@
     }
   }
 
-  function editProduct(p) {
+  ['search','filterCategory','filterStatus','sort'].forEach(id=>$(id).addEventListener(id==='search'?'input':'change',()=>{page=1;renderList()}));
+  $('prev').onclick=()=>{page--;renderList()};$('next').onclick=()=>{page++;renderList()};$('selectPage').onclick=()=>{filtered().slice((page-1)*15,page*15).forEach(p=>selected.add(String(p.id)));renderList()};$('clearSelection').onclick=()=>{selected.clear();renderList()};
+  async function bulk(active){if(!selected.size)return message('Selecciona productos primero.');if(!confirm('¿Cambiar visibilidad de '+selected.size+' productos?'))return;const {error}=await db.from('products').update({active}).in('id',[...selected]);if(error)return message(error.message);selected.clear();await loadProducts();message('Visibilidad actualizada.');}
+  $('bulkShow').onclick=()=>bulk(true);$('bulkHide').onclick=()=>bulk(false);
+  function editProduct(p) { if(saving)return; clearPhotos();photos=readPhotos(p);renderPhotos();
     $('productId').value = p.id;
     $('name').value = p.name || '';
     $('price').value = p.price ?? '';
@@ -295,7 +313,7 @@
   }
 
   function resetForm() {
-    $('productForm').reset();
+    clearPhotos(); $('productForm').reset();
     syncLicenseField();
     $('productId').value = '';
     $('active').checked = true;
@@ -309,20 +327,20 @@
 
   $('productForm').addEventListener('submit', async event => {
     event.preventDefault();
-    $('saveBtn').disabled = true;
+    if(saving)return; saving=true; $('saveBtn').disabled = true; $('photo').disabled=true; $('cancelBtn').disabled=true;renderPhotos();
     try {
       const { data: sessionData } = await db.auth.getSession();
       if (!sessionData.session) throw new Error('Inicia sesión de nuevo.');
 
       if($('category').value==='Licencias'&&!$('license').value)throw new Error('Selecciona la licencia del peluche.');
       message('Guardando producto…');
-      const imageUrl = await uploadPhoto($('photo').files[0]);
+      const urls=[];for(let i=0;i<photos.length;i++){const p=photos[i];message('Guardando fotografía '+(i+1)+' de '+photos.length+'…');if(p.file){const url=await uploadPhoto(await compress(p.file));URL.revokeObjectURL(p.url);photos[i]={url};}urls.push(photos[i].url);}const imageUrl=urls[0]||'';
       const product = {
         name: $('name').value.trim(),
         price: Number($('price').value),
         size: $('size').value.trim(),
         category: $('category').value==='Licencias'?'Peluches':$('category').value.trim(),
-        description: cleanDescription($('description').value) + (['Peluches','Licencias'].includes($('category').value)&&$('license').value?'\n[[VP_LICENCIA:'+$('license').value+']]':'') + ($('available').value==='no'?'\n'+SOLD_OUT_MARKER:'') + ($('specialOffer').checked?'\n'+SPECIAL_OFFER_MARKER:''),
+        description: cleanDescription($('description').value) + (['Peluches','Licencias'].includes($('category').value)&&$('license').value?'\n[[VP_LICENCIA:'+$('license').value+']]':'') + ($('available').value==='no'?'\n'+SOLD_OUT_MARKER:'') + ($('specialOffer').checked?'\n'+SPECIAL_OFFER_MARKER:'') + (urls.length>1?'\n[[VP_FOTOS:'+encodeURIComponent(JSON.stringify(urls.slice(1)))+']]':''),
         image_url: imageUrl,
         active: $('active').checked
       };
@@ -342,12 +360,12 @@
     } catch (error) {
       message('No se pudo guardar: ' + (error.message || 'Error desconocido'));
     } finally {
-      $('saveBtn').disabled = false;
+      saving=false; $('saveBtn').disabled = false; $('photo').disabled=false; $('cancelBtn').disabled=false;renderPhotos();
     }
   });
 
   async function deleteProduct(p) {
-    if (!confirm(`¿Seguro que deseas eliminar "${p.name}"? Esta acción no se puede deshacer.`)) return;
+    if(saving)return; if (!confirm(`¿Seguro que deseas eliminar "${p.name}"? Esta acción no se puede deshacer.`)) return;
     const { error } = await db.from('products').delete().eq('id', p.id);
     if (error) return message('No se pudo eliminar: ' + error.message);
     message('Producto eliminado.');
